@@ -80,7 +80,6 @@ constexpr size_t TRACK_CONFIRM_HITS = 3;        // How many hits in the window a
 constexpr size_t TRACK_MAX_MISSED_SCANS = 3;    // Track not hit by radar 3x consecutively; mark as missing
 
 constexpr float MIN_OBSERVATION_TIME_SEC = 1.0f;
-constexpr float MAX_TTI_FOR_SECOND_SHOT_SEC = 30.0f;
 constexpr uint8_t MAX_SHOTS_PER_THREAT = 1;
 constexpr float MIN_AMMO_RESERVE_RATIO = 0.15f;                         // ~15% max ammo reserved for incoming missiles
 

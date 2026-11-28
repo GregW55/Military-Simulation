@@ -29,7 +29,7 @@ namespace {
     }
 
     std::string SelectWeapon(const Magazine& mag, const RadarTrack& threat) {
-        bool needInterceptor = (threat.classification == ThreatClass::MISSILE_INBOUND ||
+        const bool needInterceptor = (threat.classification == ThreatClass::MISSILE_INBOUND ||
                                 threat.classification == ThreatClass::AIRCRAFT);
 
         for (const auto& [weaponId, count] : mag.currentAmmo) {
@@ -66,11 +66,10 @@ namespace {
         const IFF& shooterIFF,
         const RadarTrack& target,
         const MissileStats& mStats,
-        const std::string& weaponId)
+        const std::string& weaponId,
+        const float distToTarget)
     {
         auto missile = registry.create();
-
-        const float distToTarget = MathUtils::GetDistance(shooterTransform.pos, target.pos);
 
         MathUtils::Vec2 initialHeading = {1.0f, 0.0f}; // Fallback: due east if the target is on top of us
         if (distToTarget > 0.001f) {
@@ -165,11 +164,13 @@ namespace {
 
         // --- Shoot-Look-Shoot Logic ---
         int activeShots = CountActiveShotsAgainst(log, threat.globalTrackId);
-        if (activeShots >= MAX_SHOTS_PER_THREAT ||
-           (activeShots == 1 && threat.timeToImpactSec > MAX_TTI_FOR_SECOND_SHOT_SEC)) {
+
+        if (activeShots >= MAX_SHOTS_PER_THREAT)
+        {
             result.status = EngagementStatus::MaxShotsInFlight;
             return result;
         }
+
         // --- Weapon & Range Selection ---
         std::string selectedWeapon = SelectWeapon(mag, threat);
         if (selectedWeapon.empty()) {
@@ -177,7 +178,7 @@ namespace {
             return result;
         }
 
-        // Assign the pointer once; we know it's valid past this point
+        // Assign the pointer once we know it's valid past this point
         result.weaponKey = selectedWeapon;
         result.missileStats = &TacticalDatabase::GetMissile(selectedWeapon);
         result.distanceToTarget = MathUtils::GetDistance(transform.pos, threat.pos);
@@ -236,10 +237,14 @@ namespace {
 
         // Sort by threat score, highest priority first
         std::sort(outTracks.begin(), outTracks.end(),
-            [](const RadarTrack* a, const RadarTrack* b)
-            {
-            return a->threatScore > b->threatScore;
-            });
+        [](const RadarTrack* a, const RadarTrack* b)
+                {
+                    if (a->threatScore != b->threatScore)
+                        return a->threatScore > b->threatScore;
+
+                    return a->globalTrackId < b->globalTrackId;
+                }
+            );
 
         return true;
     }
@@ -250,14 +255,16 @@ void Systems::CombatSystem(entt::registry& registry) {
     auto& sharedPicture = registry.ctx().get<SharedThreatPicture>();
     PruneDeadEngagements(registry);
 
-    auto combatView = registry.view<Transform2D, IFF, Magazine, AutonomousGuidance, EngagementLog>();
+    auto combatView = registry.view<Transform2D, Kinematics, IFF, Magazine, AutonomousGuidance, EngagementLog>();
 
-    combatView.each([&](entt::entity entity,
-                        Transform2D& transform,
-                        IFF& iff,
-                        Magazine& mag,
-                        AutonomousGuidance& brain,
-                        EngagementLog& log)
+    combatView.each([&](
+        entt::entity entity,
+        Transform2D& transform,
+        Kinematics& kin,
+        IFF& iff,
+        Magazine& mag,
+        AutonomousGuidance& brain,
+        EngagementLog& log)
     {
         // Tick down weapon firing cooldown
         if (mag.fireCooldown > 0.0f) {
@@ -287,10 +294,10 @@ void Systems::CombatSystem(entt::registry& registry) {
             sharedPicture.Assign(iff.isHostile, threat->globalTrackId, entity);
 
             auto missileEntity = LaunchMissile(registry, entity, transform,
-                registry.get<Kinematics>(entity), iff, *threat, *eval.missileStats, eval.weaponKey);
+                kin, iff, *threat, *eval.missileStats, eval.weaponKey, eval.distanceToTarget);
 
             if (VERBOSE_COMBAT_LOG) {
-                std::cout << "[T=" << Systems::GetSimTime(registry) << "s] [FIRE] Entity "
+                std::cout << "[T=" << GetSimTime(registry) << "s] [FIRE] Entity "
                     << static_cast<uint32_t>(entity) << " launched " << eval.weaponKey
                     << " at threat (class=" << static_cast<int>(threat->classification)
                     << ", trackID=" << threat->globalTrackId
