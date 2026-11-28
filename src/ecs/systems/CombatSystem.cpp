@@ -28,25 +28,107 @@ namespace {
         }
     }
 
-    std::string SelectWeapon(const Magazine& mag, const RadarTrack& threat) {
-        const bool needInterceptor = (threat.classification == ThreatClass::MISSILE_INBOUND ||
-                                threat.classification == ThreatClass::AIRCRAFT);
+    std::string SelectWeapon(
+        const Magazine& mag,
+        const RadarTrack& threat,
+        float distanceToTarget)
+    {
+        const bool needInterceptor =
+            threat.classification == ThreatClass::MISSILE_INBOUND ||
+            threat.classification == ThreatClass::AIRCRAFT;
 
-        for (const auto& [weaponId, count] : mag.currentAmmo) {
-            if (count <= 0) continue;
+        std::string bestWeapon;
+        float bestScore = -std::numeric_limits<float>::max();
 
-            const MissileStats& m = TacticalDatabase::GetMissile(weaponId);
+        // Scoring weights
+        constexpr float RANGE_WEIGHT = 0.60f;
+        constexpr float SPEED_WEIGHT = 0.30f;
+        constexpr float AMMO_WEIGHT = 0.10f;
 
-            if (needInterceptor && m.isInterceptor) return weaponId;
-            if (!needInterceptor && !m.isInterceptor) return weaponId;
+        for (const auto& [weaponId, count] : mag.currentAmmo)
+        {
+            if (count <= 0)
+                continue;
+
+            const MissileStats& stats =
+                TacticalDatabase::GetMissile(weaponId);
+
+            // Weapon must match the target category.
+            if (stats.isInterceptor != needInterceptor)
+                continue;
+
+            // Invalid range data
+            if (stats.maxRangeNM <= 0.0f)
+                continue;
+
+            // =========================
+            // === RANGE SUITABILITY ===
+            // =========================
+
+            float rangeScore = 0.0f;
+
+            if (stats.maxRangeNM >= distanceToTarget)
+            {
+                // Prefer the smallest sufficient range
+                rangeScore = distanceToTarget / stats.maxRangeNM;
+            }
+            else
+            {
+                // Out-of-range weapons should lose to any weapon that can reach the target
+                rangeScore = -1.0f;
+            }
+
+            // =========================
+            // === SPEED SUITABILITY ===
+            // =========================
+
+            float speedScore = 1.0f;
+
+            if (threat.speedKnots > 0.0f)
+            {
+                // Score reaches maximum at 2x target speed
+                speedScore = std::clamp(
+                    stats.maxSpeedKnots / (2.0f * threat.speedKnots),
+                    0.0f,
+                    1.0f);
+            }
+
+            // =========================
+            // === AMMO AVAILABILITY ===
+            // =========================
+
+            const int maxAmmo = mag.maxAmmo.at(weaponId);
+
+            float ammoScore = 0.0f;
+
+            if (maxAmmo > 0)
+            {
+                ammoScore = std::clamp(
+                    static_cast<float>(count) / maxAmmo,
+                    0.0f,
+                    1.0f);
+            }
+
+            // =============================
+            // === COMBINED WEAPON SCORE ===
+            // =============================
+
+            const float score =
+                rangeScore * RANGE_WEIGHT +
+                speedScore * SPEED_WEIGHT +
+                ammoScore * AMMO_WEIGHT;
+
+            // Highest score wins
+            // Weapon ID resolves exact ties deterministically
+            if (score > bestScore ||
+                (score == bestScore && (bestWeapon.empty() || weaponId < bestWeapon)))
+            {
+                bestScore = score;
+                bestWeapon = weaponId;
+            }
         }
 
-        // Fallback: Use anything available if no ideal weapon
-        for (const auto& [weaponId, count] : mag.currentAmmo) {
-            if (count > 0) return weaponId;
-        }
-
-        return ""; // No ammo at all
+        return bestWeapon;
     }
 
     int CountActiveShotsAgainst(const EngagementLog& log, uint32_t systemTrackId) {
@@ -171,8 +253,10 @@ namespace {
             return result;
         }
 
+        result.distanceToTarget = MathUtils::GetDistance(transform.pos, threat.pos);
+
         // --- Weapon & Range Selection ---
-        std::string selectedWeapon = SelectWeapon(mag, threat);
+        std::string selectedWeapon = SelectWeapon(mag, threat, result.distanceToTarget);
         if (selectedWeapon.empty()) {
             result.status = EngagementStatus::NoCompatibleWeapon;
             return result;
@@ -181,7 +265,6 @@ namespace {
         // Assign the pointer once we know it's valid past this point
         result.weaponKey = selectedWeapon;
         result.missileStats = &TacticalDatabase::GetMissile(selectedWeapon);
-        result.distanceToTarget = MathUtils::GetDistance(transform.pos, threat.pos);
 
         if (result.distanceToTarget > result.missileStats->maxRangeNM) {
             result.status = EngagementStatus::OutOfRange;
