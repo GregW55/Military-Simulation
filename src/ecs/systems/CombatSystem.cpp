@@ -58,21 +58,6 @@ namespace {
         return count;
     }
 
-    int DetermineSalvoSize(const RadarTrack& threat) {
-        switch (threat.classification) {
-            case ThreatClass::MISSILE_INBOUND:
-                // Inbound missiles get two shots immediately - too important to risk
-                // Pk per shot ~0.7, two shots gives ~0.91 Pk
-                if (threat.timeToImpactSec < 60.0f) return 2; // Danger close - ripple fire
-                return 1; // Time to assess the first shot
-
-            case ThreatClass::AIRCRAFT:
-            case ThreatClass::SURFACE_SHIP:
-            default:
-                return 1;
-        }
-    }
-
     entt::entity LaunchMissile(
         entt::registry& registry,
         entt::entity shooter,
@@ -146,47 +131,6 @@ namespace {
             static_cast<int>(target.classification), weaponId, distToTarget);
 
         return missile;
-    }
-
-    void FireSalvo(
-        entt::registry& registry,
-        entt::entity entity,
-        const Transform2D& transform,
-        const Kinematics& kin,
-        const IFF& iff,
-        Magazine& mag,
-        EngagementLog& log,
-        const RadarTrack& threat,
-        const MissileStats& mStats,
-        const std::string& selectedWeapon,
-        float distToTarget,
-        int salvoCount)
-    {
-        for (int shot = 0; shot < salvoCount; ++shot) {
-            if (mag.currentAmmo[selectedWeapon] <= 0) break;
-
-            auto missileEntity = LaunchMissile(registry, entity, transform,kin,
-                iff, threat, mStats, selectedWeapon);
-
-            if (VERBOSE_COMBAT_LOG) {
-                std::cout << "[T=" << Systems::GetSimTime(registry) << "s] [FIRE] Entity " << (uint32_t)entity << " launched " << selectedWeapon
-                                  << " at threat (class=" << (int)threat.classification << ", trackID=" << threat.globalTrackId
-                                  << ", dist=" << distToTarget << "nm, TTI=" << threat.timeToImpactSec << "s)\n";
-            }
-
-            log.current.push_back({
-                threat.globalTrackId,
-                missileEntity,
-                Systems::GetSimTime(registry),
-                true});
-
-            log.totalMissilesFired++;
-            mag.currentAmmo[selectedWeapon]--;
-
-            // Enforce a separation delay and break the frame loop
-            mag.fireCooldown = WEAPON_COOLDOWN;
-            break;
-        }
     }
 
     EngagementEvaluationResult EvaluateEngagement(
@@ -268,30 +212,6 @@ namespace {
         return result;
     }
 
-    bool TryEngageThreat(
-        entt::registry& registry,
-        entt::entity entity,
-        Transform2D& transform,
-        IFF& iff,
-        Magazine& mag,
-        EngagementLog& log,
-        const RadarTrack& threat)
-    {
-        EngagementEvaluationResult eval = EvaluateEngagement(registry, transform, mag, log, threat, iff);
-
-        if (eval.status != EngagementStatus::ReadyToEngage) return false;
-
-        auto& sharedPicture = registry.ctx().get<SharedThreatPicture>();
-        sharedPicture.Assign(iff.isHostile, threat.globalTrackId, entity);
-
-        int salvoCount = DetermineSalvoSize(threat);
-        FireSalvo(registry, entity, transform, registry.get<Kinematics>(entity),
-                     iff, mag, log, threat,
-                     *eval.missileStats, eval.weaponKey, eval.distanceToTarget, salvoCount);
-
-        return true;
-    }
-
     bool SortThreatsByPriority(
         const std::unordered_map<uint32_t, MasterTrackTable::GlobalTrack>& globalTracks,
         std::vector<const RadarTrack*>& outTracks)
@@ -327,7 +247,7 @@ namespace {
 
 void Systems::CombatSystem(entt::registry& registry) {
     auto& masterTable = registry.ctx().get<MasterTrackTable>();
-
+    auto& sharedPicture = registry.ctx().get<SharedThreatPicture>();
     PruneDeadEngagements(registry);
 
     auto combatView = registry.view<Transform2D, IFF, Magazine, AutonomousGuidance, EngagementLog>();
@@ -359,9 +279,38 @@ void Systems::CombatSystem(entt::registry& registry) {
         // Loop through the sorted tracks at the pointer
         for (const RadarTrack* threat : tracks)
         {
-            if (TryEngageThreat(registry, entity, transform, iff, mag, log, *threat)) {
-                break; // We've fired at a inbound threat
+            EngagementEvaluationResult eval =  EvaluateEngagement(registry, transform, mag, log, *threat, iff);
+
+            if (eval.status != EngagementStatus::ReadyToEngage) continue;
+
+            // Assign the target to this ship
+            sharedPicture.Assign(iff.isHostile, threat->globalTrackId, entity);
+
+            auto missileEntity = LaunchMissile(registry, entity, transform,
+                registry.get<Kinematics>(entity), iff, *threat, *eval.missileStats, eval.weaponKey);
+
+            if (VERBOSE_COMBAT_LOG) {
+                std::cout << "[T=" << Systems::GetSimTime(registry) << "s] [FIRE] Entity "
+                    << static_cast<uint32_t>(entity) << " launched " << eval.weaponKey
+                    << " at threat (class=" << static_cast<int>(threat->classification)
+                    << ", trackID=" << threat->globalTrackId
+                    << ", dist=" << eval.distanceToTarget
+                    << "nm, TTI=" << threat->timeToImpactSec << "s)\n";
             }
+
+            log.current.push_back({
+                .globalTrackId = threat->globalTrackId,
+                .missileEntity = missileEntity,
+                .timeFiredSec = GetSimTime(registry),
+                .missileAlive = true
+            });
+
+            log.totalMissilesFired++;
+            mag.currentAmmo[eval.weaponKey]--;
+
+            mag.fireCooldown = WEAPON_COOLDOWN;
+
+            break;
         }
     });
 }
