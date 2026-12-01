@@ -452,14 +452,11 @@ void KalmanFilter3D::Initialize(
 {
     state = {};
 
-    const ObserverState observerState =
-        GetObserverState(observer, observerKinematics);
+    const ObserverState observerState = GetObserverState(observer, observerKinematics);
 
-    const float horizontalRange =
-        measurement.rangeNM * std::cos(measurement.elevationRadians);
+    const float horizontalRange = measurement.rangeNM * std::cos(measurement.elevationRadians);
 
-    const float verticalRange =
-        measurement.rangeNM * std::sin(measurement.elevationRadians);
+    const float verticalRange = measurement.rangeNM * std::sin(measurement.elevationRadians);
 
     const float losX =
         std::cos(measurement.elevationRadians) *
@@ -484,28 +481,14 @@ void KalmanFilter3D::Initialize(
     state.x[2] =
         observerState.position[2] + verticalRange;
 
-    // A single radar observation cannot determine tangential velocity.
-    // Initialize the observable radial component and retain large
-    // uncertainty in velocity until subsequent observations arrive.
-    const float radialVelocity =
-    measurement.radialVelocityKnots / NM_PER_SEC_TO_KNOTS;
+    // Measured relative radial velocity (NM/sec).
+    const float radialVelocity = measurement.radialVelocityKnots / NM_PER_SEC_TO_KNOTS;
 
-    // Observer velocity projected onto the radar line of sight.
-    const float observerRadialVelocity =
-        observerState.velocity[0] * losX +
-        observerState.velocity[1] * losY +
-        observerState.velocity[2] * losZ;
-
-    // Convert relative radial velocity into absolute target
-    // radial velocity.
-    const float targetRadialVelocity =
-        radialVelocity + observerRadialVelocity;
-
-    // Initialize only the observable radial component.
-    // Do NOT add the observer's complete velocity vector.
-    state.x[3] = targetRadialVelocity * losX;
-    state.x[4] = targetRadialVelocity * losY;
-    state.x[5] = targetRadialVelocity * losZ;
+    // Preserve observer velocity and add only the measured
+    // relative radial component along the line of sight.
+    state.x[3] = observerState.velocity[0] + radialVelocity * losX;
+    state.x[4] = observerState.velocity[1] + radialVelocity * losY;
+    state.x[5] = observerState.velocity[2] + radialVelocity * losZ;
 
     // --------------------------------------------------------
     // 1. Get the measurement's standard deviations.
@@ -629,8 +612,14 @@ void KalmanFilter3D::Predict(
     KalmanState3D& state,
     float deltaTime)
 {
-    if (!state.initialized || deltaTime <= 0.0f)
+    if (!state.initialized ||
+        !std::isfinite(deltaTime) ||
+        deltaTime <= 0.0f ||
+        !std::isfinite(state.processNoiseAccelPSD) ||
+        state.processNoiseAccelPSD < 0.0f)
+    {
         return;
+    }
 
     // Constant-velocity state prediction.
     for (int axis = 0; axis < 3; ++axis)

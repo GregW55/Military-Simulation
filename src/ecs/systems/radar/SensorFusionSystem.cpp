@@ -4,6 +4,7 @@
 #include "../../../utils/KalmanFilter3D.h"
 
 #include <algorithm>
+#include <iostream>
 #include <unordered_set>
 #include <vector>
 
@@ -29,38 +30,69 @@ namespace
     // === TRACK-TO-TRACK ASSOCIATION ===
     // ==================================
 
+
     uint32_t CorrelateLocalToMaster(
         const MasterTrackTable::SideTable& side,
         const RadarTrack& localTrack,
         const std::unordered_set<uint32_t>& claimedByThisObserver)
     {
         float bestScore = std::numeric_limits<float>::infinity();
-
         uint32_t bestGlobalTrackId = NO_GLOBAL_TRACK;
 
         for (const auto& [id, globalTrack] : side.activeGlobalTracks)
         {
-            // One observer cannot assign two separate local
-            // tracks to the same global track.
-            if (claimedByThisObserver.contains(id))
-                continue;
-
             const RadarTrack& global = globalTrack.track;
 
-            if (!IsClassificationCompatible(localTrack, global))
-                continue;
+            std::cout
+                << "[GLOBAL CORRELATION]"
+                << " CandidateID=" << id
+                << " LocalPos=(" << localTrack.pos.x << ", " << localTrack.pos.y << ")"
+                << " GlobalPos=(" << global.pos.x << ", " << global.pos.y << ")";
 
+            // 1. Already claimed by another local track?
+            if (claimedByThisObserver.contains(id))
+            {
+                std::cout << " RESULT=REJECTED_CLAIMED\n";
+                continue;
+            }
+
+            // 2. Classification compatibility?
+            if (!IsClassificationCompatible(localTrack, global))
+            {
+                std::cout << " RESULT=REJECTED_CLASSIFICATION\n";
+                continue;
+            }
+
+            // 3. Calculate Mahalanobis distance.
             float score = 0.0f;
 
-            if (!TrackFusion::CalculateTrackDistance(localTrack, global, score))
+            if (!TrackFusion::CalculateTrackDistance(
+                localTrack, global, score))
+            {
+                std::cout
+                    << " RESULT=REJECTED_DISTANCE_CALCULATION"
+                    << " LocalTime=" << localTrack.kalman.timestampSec
+                    << " GlobalTime=" << global.kalman.timestampSec
+                    << '\n';
                 continue;
+            }
 
-            const float gate = (localTrack.hasVelocity && global.hasVelocity)
+            const float gate =
+                (localTrack.hasVelocity && global.hasVelocity)
                     ? GLOBAL_ASSOCIATION_GATE_6DOF
                     : GLOBAL_ASSOCIATION_GATE_3DOF;
 
+            std::cout
+                << " Score=" << score
+                << " Gate=" << gate;
+
             if (score > gate)
+            {
+                std::cout << " RESULT=REJECTED_GATE\n";
                 continue;
+            }
+
+            std::cout << " RESULT=ACCEPTED\n";
 
             if (score < bestScore)
             {
@@ -69,8 +101,15 @@ namespace
             }
         }
 
+        std::cout
+            << "[GLOBAL CORRELATION RESULT]"
+            << " SelectedID=" << bestGlobalTrackId
+            << " BestScore=" << bestScore
+            << '\n';
+
         return bestGlobalTrackId;
     }
+
 
 
     // ============================================================
@@ -344,6 +383,17 @@ void Systems::SensorFusionSystem(
             // ----------------------------------------------------
 
             const uint32_t newId = side.AllocateTrackId();
+
+            std::cout
+                << "[NEW GLOBAL TRACK]"
+                << " Time=" << Systems::GetSimTime(registry)
+                << " Observer=" << static_cast<uint32_t>(observer)
+                << " Side=" << (observerIFF->isHostile ? "RED" : "BLUE")
+                << " NewID=" << newId
+                << " Class=" << static_cast<int>(localTrack.classification)
+                << " Pos=(" << localTrack.pos.x << ", " << localTrack.pos.y << ")"
+                << " ExistingGlobalTracks=" << side.activeGlobalTracks.size()
+                << '\n';
 
             CreateNewMasterTrack(
                 side,

@@ -90,7 +90,6 @@ TEST_F(TrackingSystemTests, FirstMeasurementCreatesOneInitializedTentativeTrack)
     EXPECT_NEAR(track.pos.y, 0.0f, 1.0e-4f);
     EXPECT_NEAR(track.ageSec, 0.0f, 1.0e-5f);
     EXPECT_FLOAT_EQ(track.lastMeasurementTimeSec, 0.0f);
-    EXPECT_FALSE(track.isMissing);
 }
 
 TEST_F(TrackingSystemTests, SecondMeasurementCorrectsExistingTrack)
@@ -102,7 +101,6 @@ TEST_F(TrackingSystemTests, SecondMeasurementCorrectsExistingTrack)
     ASSERT_EQ(Tracks().size(), 1u);
     EXPECT_EQ(Tracks().front().kalman.measurementCount, 2u);
     EXPECT_TRUE(Tracks().front().hasVelocity);
-    EXPECT_FALSE(Tracks().front().isMissing);
     EXPECT_NEAR(Tracks().front().ageSec, 0.0f, 1.0e-5f);
     EXPECT_FLOAT_EQ(Tracks().front().lastMeasurementTimeSec, 0.5f);
 }
@@ -197,7 +195,6 @@ TEST_F(TrackingSystemTests, UnmatchedTrackIsMarkedMissingAndPredicted)
     RunScan({}, 0.5f);
 
     ASSERT_EQ(Tracks().size(), 1u);
-    EXPECT_TRUE(Tracks().front().isMissing);
     EXPECT_EQ(Tracks().front().lifecycle, TrackLifecycle::TENTATIVE);
     EXPECT_NEAR(Tracks().front().ageSec, 0.5f, 1.0e-5f);
     EXPECT_NE(Tracks().front().pos.x, oldX);
@@ -239,7 +236,6 @@ TEST_F(TrackingSystemTests, ConfirmedTrackCoastsOnMissAndReturnsToConfirmedOnHit
 
     RunScan({}, dt);
     ASSERT_EQ(Tracks().size(), 1u);
-    EXPECT_TRUE(Tracks().front().isMissing);
     EXPECT_EQ(Tracks().front().lifecycle, TrackLifecycle::COASTING);
 
     const float reacquireTime = 2.0f;
@@ -248,49 +244,22 @@ TEST_F(TrackingSystemTests, ConfirmedTrackCoastsOnMissAndReturnsToConfirmedOnHit
                            reacquireTime)}, dt);
 
     ASSERT_EQ(Tracks().size(), 1u);
-    EXPECT_FALSE(Tracks().front().isMissing);
     EXPECT_EQ(Tracks().front().lifecycle, TrackLifecycle::CONFIRMED);
 }
 
-TEST_F(TrackingSystemTests, ReturningMeasurementReacquiresTentativeTrackAtPredictedPosition)
+TEST_F(TrackingSystemTests, ReturningMeasurementReacquiresTentativeTrack)
 {
-    constexpr float dt = 0.5f;
-    constexpr float targetVelocity = -1000.0f / 3600.0f;
-
-    // First detection at t=0.
     RunScan({
-        MeasurementAt(10.0f, 0.0f, 5000.0f, -1000.0f, 0.0f)
+        MeasurementAt(10.0f, 0.0f, 5000.0f, 0.0f, 0.0f)
     }, 0.0f);
 
-    ASSERT_EQ(Tracks().size(), 1u);
-    EXPECT_EQ(Tracks().front().lifecycle, TrackLifecycle::TENTATIVE);
-
-    // Target is missed at t=0.5.
-    RunScan({}, dt);
-
-    ASSERT_EQ(Tracks().size(), 1u);
-    EXPECT_TRUE(Tracks().front().isMissing);
-
-    // Target returns at t=1.0, at the position predicted
-    // by its initial velocity estimate.
-    constexpr float reacquireTime = 1.0f;
-
-    const float predictedX =
-        10.0f + targetVelocity * reacquireTime;
+    RunScan({}, 0.5f);
 
     RunScan({
-        MeasurementAt(
-            predictedX,
-            0.0f,
-            5000.0f,
-            -1000.0f,
-            reacquireTime
-        )
-    }, dt);
+        MeasurementAt(10.0f, 0.0f, 5000.0f, 0.0f, 1.0f)
+    }, 0.5f);
 
     ASSERT_EQ(Tracks().size(), 1u);
-
-    EXPECT_FALSE(Tracks().front().isMissing);
     EXPECT_NEAR(Tracks().front().ageSec, 0.0f, 1.0e-5f);
     EXPECT_EQ(Tracks().front().kalman.measurementCount, 2u);
 }

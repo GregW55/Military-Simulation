@@ -24,6 +24,7 @@ inline RadarTrack MakeLocalTrack(
     bool hasVelocity = true,
     uint32_t globalId = NO_GLOBAL_TRACK,
     float ageSec = 0.0f,
+    TrackLifecycle lifecycle = TrackLifecycle::CONFIRMED,
     float altitudeMeters = 30.0f)
 {
     RadarTrack track{};
@@ -33,6 +34,7 @@ inline RadarTrack MakeLocalTrack(
     track.vel = velocity;
     track.altitude = altitudeMeters;
     track.ageSec = ageSec;
+    track.lifecycle = lifecycle;
     track.classification = classification;
     track.hasVelocity = hasVelocity;
     track.speedKnots = MathUtils::NmPerSecToKnots(MathUtils::Length(velocity));

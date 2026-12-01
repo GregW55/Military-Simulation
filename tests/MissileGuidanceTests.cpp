@@ -62,10 +62,11 @@ TEST_F(MissileGuidanceTests, MidcourseUsesAssignedGlobalTrackInsteadOfNearestLoc
     registry.emplace<IFF>(friendlyObserver, IFF{false});
     registry.emplace<RadarEmitter>(friendlyObserver);
 
+    TrackLifecycle lifecycle = TrackLifecycle::CONFIRMED;
     RadarTrack decoy = radar_test::MakeLocalTrack(
-        {5.0f, 0.0f}, ThreatClass::AIRCRAFT,
-        {0.0f, 0.0f}, true, 1002u, 0.0f, false, 9000.0f);
-    decoy.lifecycle = TrackLifecycle::CONFIRMED;
+        {5.0f, 0.0f}, ThreatClass::MISSILE_INBOUND,
+        {0.0f, 0.0f}, true, 1002u, 0.0f, lifecycle, 9000.0f);
+    decoy.lifecycle = lifecycle;
     decoy.consistentObservationSec = 2.0f;
     decoy.lastMeasurementTimeSec = 1.0f;
 
@@ -94,17 +95,19 @@ TEST_F(MissileGuidanceTests, ActiveTerminalSeekerCannotAcquireDifferentGlobalTra
     seeker.rangeNM = 20.0f;
     seeker.maxLateralGs = 10.0f;
 
+    TrackLifecycle lifecycle = TrackLifecycle::CONFIRMED;
+
     // Decoy is slightly closer to the missile and appears first.
     RadarTrack decoy = radar_test::MakeLocalTrack(
-        {9.95f, 0.0f}, ThreatClass::AIRCRAFT,
-        {0.0f, 0.0f}, true, 1002u, 0.0f, false, 9000.0f);
-    decoy.lifecycle = TrackLifecycle::CONFIRMED;
+        {9.95f, 0.0f}, ThreatClass::MISSILE_INBOUND,
+        {0.0f, 0.0f}, true, 1002u, 0.0f, lifecycle, 9000.0f);
+    decoy.lifecycle = lifecycle;
     decoy.lastMeasurementTimeSec = 1.0f;
 
     RadarTrack assigned = radar_test::MakeLocalTrack(
         {10.0f, 0.0f}, ThreatClass::MISSILE_INBOUND,
-        {0.0f, 0.0f}, true, 1001u, 0.0f, false, 2000.0f);
-    assigned.lifecycle = TrackLifecycle::CONFIRMED;
+        {0.0f, 0.0f}, true, 1001u, 0.0f, lifecycle, 2000.0f);
+    assigned.lifecycle = lifecycle;
     assigned.lastMeasurementTimeSec = 1.0f;
 
     radar_test::SubmitTracks(

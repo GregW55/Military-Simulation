@@ -364,9 +364,7 @@ TEST_F(SensorSystemTests, RejectsTargetOutsideEffectiveRcsRange)
     EXPECT_TRUE(Measurements().empty());
 }
 
-TEST_F(
-    SensorSystemTests,
-    LargeRcsCanExtendDetectionBeyondNominalRange)
+TEST_F(SensorSystemTests, LargeRcsDoesNotExceedMaximumRadarRange)
 {
     observer = CreateObserver();
 
@@ -374,13 +372,7 @@ TEST_F(
 
     Scan();
 
-    ASSERT_EQ(Measurements().size(), 1u);
-
-    EXPECT_NEAR(
-        Measurements().front().rangeNM,
-        100.1f,
-        0.001f
-    );
+    EXPECT_TRUE(Measurements().empty());
 }
 
 TEST_F(SensorSystemTests, RejectsTargetBeyondRadarHorizon)

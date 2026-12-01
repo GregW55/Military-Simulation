@@ -86,7 +86,7 @@ TEST_F(SensorFusionSystemTests, DoesNotPublishTentativeOrMissingLocalTracks)
     tentative.lifecycle = TrackLifecycle::TENTATIVE;
 
     RadarTrack missing = MakeTrack({20.0f, 20.0f});
-    missing.isMissing = true;
+    missing.lifecycle = TrackLifecycle::MISSING;
 
     Submit(observer, {tentative, missing});
     Systems::SensorFusionSystem(registry, 0.0f);
@@ -178,7 +178,6 @@ TEST_F(SensorFusionSystemTests, DoesNotFuseTheSameLocalMeasurementMoreThanOnce)
     Systems::SensorFusionSystem(registry, 0.0f);
 
     const auto& global = side.activeGlobalTracks.at(1001u).track;
-    EXPECT_TRUE(global.isMissing);
 
     for (size_t i = 0; i < before.size(); ++i)
         EXPECT_NEAR(global.kalman.x[i], before[i], 1.0e-6f);
@@ -204,7 +203,6 @@ TEST_F(SensorFusionSystemTests, FusesANewerMeasurementFromAnAlreadyAssociatedObs
     Systems::SensorFusionSystem(registry, 1.0f);
 
     const auto& global = Master().GetSide(false).activeGlobalTracks.at(1001u).track;
-    EXPECT_FALSE(global.isMissing);
     EXPECT_NEAR(global.ageSec, 0.0f, 1.0e-6f);
     EXPECT_FLOAT_EQ(global.lastMeasurementTimeSec, 2.0f);
     EXPECT_GT(global.pos.x, 10.0f);

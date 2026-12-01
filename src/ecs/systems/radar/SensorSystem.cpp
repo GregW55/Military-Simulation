@@ -213,7 +213,7 @@ void Systems::SensorSystem(entt::registry& registry, const float deltaTime)
             if (target == observer) return;
             if (obsIFF.isHostile == targetIFF.isHostile) return;
 
-            const auto measurement = ScanForTargets(
+            auto measurement = ScanForTargets(
                 map,
                 obsTransform,
                 obsKinematics,
@@ -225,7 +225,10 @@ void Systems::SensorSystem(entt::registry& registry, const float deltaTime)
                 seed
             );
 
-            if (measurement.has_value()) measurements.push_back(*measurement);
+            if (measurement.has_value()) {
+                measurement->debugSourceEntity = target;
+                measurements.push_back(*measurement);
+            }
         });
 
         detectionData.frameMeasurements[observer] = std::move(measurements);

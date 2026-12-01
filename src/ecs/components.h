@@ -145,6 +145,8 @@ struct RadarMeasurement {
     float radialVelocitySigmaKnots = 0.0f;
 
     float timestampSec;
+
+    entt::entity debugSourceEntity{entt::null}; // for debugging only
 };
 
 struct RadarTrack {
@@ -190,6 +192,8 @@ struct RadarTrack {
     // Six-state EKF
     KalmanState3D kalman;
     float measurementSigmaNM = 0.0f;
+
+    entt::entity debugTruthEntity{entt::null}; // for debugging only
 };
 
 struct SharedThreatPicture

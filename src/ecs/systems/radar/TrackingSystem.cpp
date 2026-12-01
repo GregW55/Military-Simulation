@@ -5,6 +5,7 @@
 #include "../../../utils/ThreatAnalysis.h"
 
 #include <algorithm>
+#include <iostream>
 #include <vector>
 
 namespace {
@@ -441,6 +442,7 @@ namespace {
 
         KalmanFilter3D::CopyToTrack(track);
 
+        track.debugTruthEntity = measurement.debugSourceEntity;
         // The measurement that created this track counts as its first hit.
         RecordScanResult(track, true);
 
@@ -570,6 +572,61 @@ namespace {
 
         return result;
     }
+
+    float CalculatePositionMahalanobisSquared(
+    const RadarInnovation& innovation)
+    {
+        const auto& S = innovation.covariance;
+        const auto& r = innovation.residual;
+
+        // Upper-left 3x3 covariance matrix.
+        const double a = S[0];
+        const double b = S[1];
+        const double c = S[2];
+
+        const double d = S[4];
+        const double e = S[5];
+        const double f = S[6];
+
+        const double g = S[8];
+        const double h = S[9];
+        const double i = S[10];
+
+        const double determinant =
+            a * (e * i - f * h)
+          - b * (d * i - f * g)
+          + c * (d * h - e * g);
+
+        if (!std::isfinite(determinant) || determinant <= 0.0)
+            return std::numeric_limits<float>::infinity();
+
+        // Inverse of the 3x3 covariance matrix.
+        const double inv00 = (e * i - f * h) / determinant;
+        const double inv01 = (c * h - b * i) / determinant;
+        const double inv02 = (b * f - c * e) / determinant;
+
+        const double inv10 = (f * g - d * i) / determinant;
+        const double inv11 = (a * i - c * g) / determinant;
+        const double inv12 = (c * d - a * f) / determinant;
+
+        const double inv20 = (d * h - e * g) / determinant;
+        const double inv21 = (b * g - a * h) / determinant;
+        const double inv22 = (a * e - b * d) / determinant;
+
+        const double r0 = r[0];
+        const double r1 = r[1];
+        const double r2 = r[2];
+
+        const double score =
+            r0 * (inv00 * r0 + inv01 * r1 + inv02 * r2) +
+            r1 * (inv10 * r0 + inv11 * r1 + inv12 * r2) +
+            r2 * (inv20 * r0 + inv21 * r1 + inv22 * r2);
+
+        if (!std::isfinite(score) || score < -1e-6)
+            return std::numeric_limits<float>::infinity();
+
+        return static_cast<float>(std::max(0.0, score));
+    }
 }
 
 // ================================================================
@@ -677,17 +734,69 @@ void Systems::TrackingSystem(
                     observerKinematics,
                     innovation))
                 {
+                    std::cout
+                        << "[ASSOCIATION FAILED] CalculateInnovation returned false"
+                        << " Observer=" << static_cast<uint32_t>(observer)
+                        << " Ping=" << p
+                        << " Track=" << t
+                        << " TrackAge=" << track.ageSec
+                        << '\n';
                     continue;
                 }
 
-                if (innovation.mahalanobisSquared >
-                    RADAR_ASSOCIATION_GATE_4DOF)
+                const float positionScore = CalculatePositionMahalanobisSquared(innovation);
+                
+                if (positionScore > GLOBAL_ASSOCIATION_GATE_3DOF)
                 {
+
+                    if (measurement.debugSourceEntity == track.debugTruthEntity)
+                    {
+                        const auto& S = innovation.covariance;
+                        const auto& P = track.kalman.P;
+
+                        std::cout
+                            << "\n[TRUE TRACK DIAGNOSTIC]"
+                            << " Entity=" << entt::to_integral(measurement.debugSourceEntity)
+                            << " Age=" << track.ageSec
+                            << " MeasurementCount=" << track.kalman.measurementCount
+
+                            // Predicted measurement versus actual measurement.
+                            << "\n  Range: Measured=" << measurement.rangeNM
+                            << " Predicted=" << measurement.rangeNM - innovation.residual[0]
+                            << " Residual=" << innovation.residual[0]
+
+                            << "\n  Azimuth: Measured=" << measurement.azimuthRadians
+                            << " Predicted=" << measurement.azimuthRadians - innovation.residual[1]
+                            << " Residual=" << innovation.residual[1]
+
+                            << "\n  Elevation: Measured=" << measurement.elevationRadians
+                            << " Predicted=" << measurement.elevationRadians - innovation.residual[2]
+                            << " Residual=" << innovation.residual[2]
+
+                            // Innovation covariance diagonal.
+                            << "\n  S: Range=" << S[0]
+                            << " Azimuth=" << S[5]
+                            << " Elevation=" << S[10]
+                            << " RadialVelocity=" << S[15]
+
+                            // State covariance diagonal.
+                            << "\n  P: X=" << P[0]
+                            << " Y=" << P[7]
+                            << " Z=" << P[14]
+                            << " VX=" << P[21]
+                            << " VY=" << P[28]
+                            << " VZ=" << P[35]
+
+                            << "\n  PositionScore=" << positionScore
+                            << " Full4DScore=" << innovation.mahalanobisSquared
+                            << '\n';
+                    }
+
                     continue;
                 }
 
                 candidates.push_back({
-                    innovation.mahalanobisSquared,
+                    positionScore,
                     p,
                     t
                 });
